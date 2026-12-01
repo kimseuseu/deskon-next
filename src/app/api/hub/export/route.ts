@@ -377,10 +377,38 @@ function faqsCollection(rows: Row[], now: string): ExportCollection {
 }
 
 /** 사이트 방문 지표 둘(페이지뷰 · 방문자). 표가 없으면 비웁니다. */
+/**
+ * 방문 기록을 시작한 날. 허브 결산이 "집계 시작일"을 정확히 알도록, 이날부터 오늘까지
+ * 기록이 없는 날도 0 으로 빠짐없이 보낸다(그 전부터 기록이 있으면 그 첫날부터).
+ */
+const TRAFFIC_SINCE = "2026-11-16";
+
+/** 날짜별 기록을 집계 시작일(또는 더 이른 첫 기록)부터 오늘(한국 시간)까지 하루도 빠짐없이 채운다. 최근 365일까지만. */
+function everyDay<T>(rows: T[], dayOf: (row: T) => string, empty: (day: string) => T): T[] {
+  const DAY = 86_400_000;
+  const byDay = new Map(rows.map((r) => [dayOf(r).slice(0, 10), r]));
+  const today = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+  const oldest = new Date(Date.parse(`${today}T00:00:00Z`) - 364 * DAY).toISOString().slice(0, 10);
+  let start = TRAFFIC_SINCE;
+  for (const d of byDay.keys()) if (d < start) start = d;
+  if (start < oldest) start = oldest;
+  const out: T[] = [];
+  for (let t = Date.parse(`${start}T00:00:00Z`); ; t += DAY) {
+    const d = new Date(t).toISOString().slice(0, 10);
+    if (d > today) break;
+    out.push(byDay.get(d) ?? empty(d));
+  }
+  return out;
+}
+
 function trafficMetrics(daily: { day: string; views: number; visitors: number }[] | null): ExportMetric[] {
   if (!daily) return [];
   const ok = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-  const rows = daily.filter((d) => typeof d.day === "string").sort((a, b) => a.day.localeCompare(b.day));
+  const rows = everyDay(
+    daily.filter((d) => typeof d.day === "string").sort((a, b) => a.day.localeCompare(b.day)),
+    (d) => d.day,
+    (day) => ({ ...daily[0], day, views: 0, visitors: 0 }),
+  );
   return [
     { key: "page_views", label: "사이트 페이지뷰", unit: "회", series: rows.map((d) => ({ date: d.day, value: ok(d.views) })) },
     { key: "visitors", label: "사이트 방문자", unit: "명", series: rows.map((d) => ({ date: d.day, value: ok(d.visitors) })) },
